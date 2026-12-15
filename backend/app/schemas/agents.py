@@ -102,3 +102,43 @@ class GeneratedTestSuite(BaseModel):
     api_name: str
     api_version: str
     test_cases: list[GeneratedTestCase] = Field(min_length=1, max_length=10)
+
+class AssertionExecutionResult(BaseModel):
+    """Outcome of one deterministic response assertion."""
+
+    json_path: str
+    assertion_type: Literal["exists", "type", "equals"]
+    passed: bool
+    expected: Any | None = None
+    actual: Any | None = None
+    message: str
+
+
+class ExecutedTestCaseResult(BaseModel):
+    """Actual execution evidence for one generated test case."""
+
+    endpoint: str
+    method: Literal["GET", "HEAD"]
+    scenario: str
+    category: TestCaseCategory
+    status: Literal["PASSED", "FAILED", "ERROR"]
+    expected_status: int
+    actual_status_code: int | None = None
+    response_time_ms: float | None = None
+    response_body: str | None = None
+    response_json: dict | list | None = None
+    response_headers: dict[str, str] | None = None
+    assertion_results: list[AssertionExecutionResult] = Field(default_factory=list)
+    error_message: str | None = None
+
+
+class ExecutedTestSuite(BaseModel):
+    """Aggregated results returned by the Executor Agent."""
+
+    api_name: str
+    api_version: str
+    total_tests: int
+    passed_tests: int
+    failed_tests: int
+    error_tests: int
+    results: list[ExecutedTestCaseResult]
