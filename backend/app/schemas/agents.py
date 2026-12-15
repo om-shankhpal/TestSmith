@@ -39,3 +39,66 @@ class PlannerPlan(BaseModel):
     api_name: str
     api_version: str
     scenarios: list[PlannerScenario]
+
+
+TestCaseCategory = Literal[
+    "HAPPY_PATH",
+    "BOUNDARY_VALUE",
+    "RESPONSE_VALIDATION",
+]
+
+
+class GeneratorAssertion(BaseModel):
+    """A deterministic assertion against a documented response property."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    json_path: str = Field(min_length=3, max_length=500)
+    assertion_type: Literal["exists", "type", "equals"]
+    expected_type: Literal[
+        "object", "array", "string", "integer", "number", "boolean", "null"
+    ] | None = None
+    expected_value: Any | None = None
+
+
+class GeneratorCaseDraft(BaseModel):
+    """One AI-proposed test case before deterministic validation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    endpoint: str
+    method: Literal["GET", "HEAD"]
+    scenario_type: ScenarioType
+    description: str = Field(min_length=5, max_length=1000)
+    category: TestCaseCategory
+    query_parameters: dict[str, Any] = Field(default_factory=dict)
+    expected_status_code: int
+    assertions: list[GeneratorAssertion] = Field(default_factory=list, max_length=20)
+
+
+class GeneratorDraft(BaseModel):
+    """Structured response returned by the Generator model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    test_cases: list[GeneratorCaseDraft] = Field(min_length=1, max_length=10)
+
+
+class GeneratedTestCase(BaseModel):
+    """A validated test case ready for the execution workflow."""
+
+    endpoint: str
+    method: Literal["GET", "HEAD"]
+    scenario: str
+    category: TestCaseCategory
+    query_parameters: dict[str, Any] = Field(default_factory=dict)
+    expected_status: int
+    assertions: list[GeneratorAssertion] = Field(default_factory=list)
+
+
+class GeneratedTestSuite(BaseModel):
+    """Validated Generator output for one API plan."""
+
+    api_name: str
+    api_version: str
+    test_cases: list[GeneratedTestCase] = Field(min_length=1, max_length=10)
