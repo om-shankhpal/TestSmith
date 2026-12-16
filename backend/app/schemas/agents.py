@@ -142,3 +142,51 @@ class ExecutedTestSuite(BaseModel):
     failed_tests: int
     error_tests: int
     results: list[ExecutedTestCaseResult]
+
+class AnalyzerFindingDraft(BaseModel):
+    """AI-proposed interpretation of one failed test."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    test_index: int = Field(ge=0, le=9)
+    possible_explanation: str = Field(min_length=5, max_length=800)
+    recommendation: str = Field(min_length=5, max_length=500)
+
+
+class AnalyzerDraft(BaseModel):
+    """Structured response expected from the Analyzer model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str = Field(min_length=5, max_length=1000)
+    findings: list[AnalyzerFindingDraft] = Field(min_length=1, max_length=10)
+    additional_scenarios: list[PlannerScenario] = Field(
+        default_factory=list,
+        max_length=10,
+    )
+    request_additional_testing: bool = False
+
+
+class FailureFinding(BaseModel):
+    """Failure analysis combining deterministic evidence and AI interpretation."""
+
+    test_index: int
+    endpoint: str
+    method: Literal["GET", "HEAD"]
+    status: Literal["FAILED", "ERROR"]
+    observed_evidence: list[str]
+    possible_explanation: str
+    recommendation: str
+
+
+class AnalysisReport(BaseModel):
+    """Validated output of the Analyzer Agent."""
+
+    api_name: str
+    api_version: str
+    analysis_round: int
+    total_analyzed: int
+    summary: str
+    findings: list[FailureFinding] = Field(default_factory=list)
+    additional_scenarios: list[PlannerScenario] = Field(default_factory=list)
+    request_additional_testing: bool = False
