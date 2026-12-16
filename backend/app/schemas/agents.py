@@ -190,3 +190,46 @@ class AnalysisReport(BaseModel):
     findings: list[FailureFinding] = Field(default_factory=list)
     additional_scenarios: list[PlannerScenario] = Field(default_factory=list)
     request_additional_testing: bool = False
+
+class ReporterDraft(BaseModel):
+    """AI-generated narrative content for the final QA report."""
+    model_config = ConfigDict(extra="forbid")
+
+    executive_summary: str = Field(min_length=10, max_length=2000)
+    important_observations: list[str] = Field(default_factory=list, max_length=10)
+    recommendations: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ExecutionEvidence(BaseModel):
+    """Deterministic evidence collected from one executed test."""
+    test_index: int = Field(ge=0, le=9)
+    endpoint: str
+    method: Literal["GET", "HEAD"]
+    scenario: str
+    category: TestCaseCategory
+    status: Literal["PASSED", "FAILED", "ERROR"]
+    expected_status: int
+    actual_status_code: int | None = None
+    response_time_ms: float | None = None
+    assertion_results: list[AssertionExecutionResult] = Field(default_factory=list)
+    error_message: str | None = None
+
+
+class QAReport(BaseModel):
+    """Final structured QA report produced by the Reporter Agent."""
+    api_name: str
+    api_version: str
+
+    executive_summary: str
+
+    total_tests: int = Field(ge=0)
+    passed_tests: int = Field(ge=0)
+    failed_tests: int = Field(ge=0)
+    error_tests: int = Field(ge=0)
+    skipped_tests: int = Field(default=0, ge=0)
+
+    important_observations: list[str] = Field(default_factory=list)
+    failure_analysis: list[FailureFinding] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+
+    execution_evidence: list[ExecutionEvidence] = Field(default_factory=list)
