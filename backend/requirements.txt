@@ -9,3 +9,5 @@ alembic
 httpcore
 
 langchain-google-genai
+
+langgraph==1.3.4
