@@ -4,6 +4,7 @@ from typing import Any
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+from app.agents.model_retry import invoke_with_retry
 from app.core.config import get_settings
 from app.schemas.agents import PlannerDraft, PlannerPlan, PlannerScenario
 from app.schemas.openapi import OpenAPIOperation, ParsedOpenAPISpec
@@ -249,7 +250,11 @@ class PlannerService:
                 "The OpenAPI document contains no supported operations."
             )
 
-        response = self._model.invoke(self._build_prompt(spec))
+        response = invoke_with_retry(
+            self._model,
+            self._build_prompt(spec),
+            agent_name="Planner",
+            )
 
         # Support already-parsed Pydantic responses from injected models.
         if isinstance(response, PlannerDraft):

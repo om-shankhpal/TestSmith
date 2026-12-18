@@ -3,6 +3,7 @@ from typing import Any
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+from app.agents.model_retry import invoke_with_retry
 from app.core.config import get_settings
 from app.schemas.agents import (
     AnalysisReport,
@@ -282,14 +283,16 @@ class ReporterService:
         else:
             model = self._model or self._create_model()
 
-            response = model.invoke(
+            response = invoke_with_retry(
+                model,
                 [
                     ("system", REPORTER_SYSTEM_INSTRUCTIONS),
                     (
                         "human",
                         self._build_prompt(suite, execution, analysis),
                     ),
-                ]
+                ],
+                agent_name="Reporter",
             )
 
             if isinstance(response, ReporterDraft):

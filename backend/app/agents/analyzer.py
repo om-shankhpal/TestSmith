@@ -3,6 +3,7 @@ from typing import Any
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+from app.agents.model_retry import invoke_with_retry
 from app.agents.planner import (
     PlannerValidationError,
     validate_planner_draft,
@@ -487,20 +488,22 @@ class AnalyzerService:
 
         model = self._model or self._create_model()
 
-        response = model.invoke(
-            [
-                ("system", ANALYZER_SYSTEM_INSTRUCTIONS),
-                (
-                    "human",
-                    self._build_prompt(
-                        suite,
-                        execution,
-                        spec,
-                        analysis_round,
+        response = invoke_with_retry(
+            model,
+                [
+                    ("system", ANALYZER_SYSTEM_INSTRUCTIONS),
+                    (
+                        "human",
+                        self._build_prompt(
+                            suite,
+                            execution,
+                            spec,
+                            analysis_round,
+                        ),
                     ),
-                ),
-            ]
-        )
+                ],
+                agent_name="Analyzer",
+            )
 
         if isinstance(response, AnalyzerDraft):
             draft = response

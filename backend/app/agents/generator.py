@@ -5,6 +5,7 @@ from xml.parsers.expat import model
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 
+from app.agents.model_retry import invoke_with_retry
 from app.core.config import get_settings
 from app.schemas.agents import (
     GeneratorAssertion,
@@ -445,12 +446,14 @@ class GeneratorService:
 
         model = self._model or self._create_model()
 
-        response = model.invoke(
-            [
-                ("system", GENERATOR_SYSTEM_INSTRUCTIONS),
-                ("human", self._build_prompt(plan, spec)),
-            ]
-        )
+        response = invoke_with_retry(
+            model,
+                [
+                    ("system", GENERATOR_SYSTEM_INSTRUCTIONS),
+                    ("human", self._build_prompt(plan, spec)),
+                ],
+                agent_name="Generator",
+            )
 
         if isinstance(response, GeneratorDraft):
             draft = response
