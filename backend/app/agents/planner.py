@@ -2,10 +2,11 @@ import json
 import math
 from typing import Any
 
+from langchain_google_genai import ChatGoogleGenerativeAI
+
 from app.core.config import get_settings
 from app.schemas.agents import PlannerDraft, PlannerPlan, PlannerScenario
 from app.schemas.openapi import OpenAPIOperation, ParsedOpenAPISpec
-
 
 MAX_SCENARIOS_PER_PLAN = 10
 
@@ -53,10 +54,7 @@ def _is_valid_parameter_value(value: Any, parameter: Any) -> bool:
     elif schema_type == "integer":
         valid_type = type(value) is int
     elif schema_type == "number":
-        valid_type = (
-            type(value) in (int, float)
-            and math.isfinite(value)
-        )
+        valid_type = type(value) in (int, float) and math.isfinite(value)
     elif schema_type == "boolean":
         valid_type = type(value) is bool
     else:
@@ -96,17 +94,14 @@ def validate_planner_draft(
         )
 
     operations = {
-        (operation.method, operation.path): operation
-        for operation in spec.operations
+        (operation.method, operation.path): operation for operation in spec.operations
     }
 
     validated_scenarios: list[PlannerScenario] = []
     seen_scenarios: set[tuple[Any, ...]] = set()
 
     for scenario in draft.scenarios:
-        operation = operations.get(
-            (scenario.method, scenario.operation_path)
-        )
+        operation = operations.get((scenario.method, scenario.operation_path))
 
         if operation is None:
             raise PlannerValidationError(
@@ -114,14 +109,9 @@ def validate_planner_draft(
                 f"{scenario.method} {scenario.operation_path}"
             )
 
-        parameters = {
-            parameter.name: parameter
-            for parameter in operation.parameters
-        }
+        parameters = {parameter.name: parameter for parameter in operation.parameters}
 
-        unknown_parameters = (
-            set(scenario.query_parameters) - set(parameters)
-        )
+        unknown_parameters = set(scenario.query_parameters) - set(parameters)
 
         if unknown_parameters:
             raise PlannerValidationError(
@@ -130,13 +120,9 @@ def validate_planner_draft(
             )
 
         for parameter in operation.parameters:
-            if (
-                parameter.required
-                and parameter.name not in scenario.query_parameters
-            ):
+            if parameter.required and parameter.name not in scenario.query_parameters:
                 raise PlannerValidationError(
-                    f"Required query parameter is missing: "
-                    f"{parameter.name}"
+                    f"Required query parameter is missing: " f"{parameter.name}"
                 )
 
         for name, value in scenario.query_parameters.items():
@@ -160,9 +146,8 @@ def validate_planner_draft(
                     f"{scenario.method} {scenario.operation_path}."
                 )
 
-        if (
-            scenario.scenario_type == "boundary_value"
-            and not any(parameter.enum for parameter in operation.parameters)
+        if scenario.scenario_type == "boundary_value" and not any(
+            parameter.enum for parameter in operation.parameters
         ):
             raise PlannerValidationError(
                 "Boundary scenarios require documented enum values."
@@ -186,9 +171,7 @@ def validate_planner_draft(
         validated_scenarios.append(scenario)
 
     if not validated_scenarios:
-        raise PlannerValidationError(
-            "The Planner did not produce any valid scenarios."
-        )
+        raise PlannerValidationError("The Planner did not produce any valid scenarios.")
 
     return PlannerPlan(
         api_name=spec.title,
@@ -208,12 +191,7 @@ class PlannerService:
         settings = get_settings()
 
         if not settings.gemini_api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is not configured. "
-                "Add it to backend/.env before using the AI Planner."
-            )
-
-        from langchain_google_genai import ChatGoogleGenerativeAI
+            raise RuntimeError("GEMINI_API_KEY is not configured.")
 
         chat_model = ChatGoogleGenerativeAI(
             model=settings.gemini_model,
@@ -221,7 +199,9 @@ class PlannerService:
             max_retries=0,
         )
 
-        return chat_model.with_structured_output(PlannerDraft)
+    # Request JSON without sending Gemini a complex JSON schema.
+    # Pydantic validates the response locally.
+        return chat_model.bind(response_mime_type="application/json")
 
     @staticmethod
     def _build_prompt(spec: ParsedOpenAPISpec) -> str:
@@ -253,6 +233,12 @@ class PlannerService:
 
         return (
             PLANNER_SYSTEM_INSTRUCTIONS
+            + "\n\nRequired JSON response schema:\n"
+            + json.dumps(
+                PlannerDraft.model_json_schema(),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
             + "\n\nParsed OpenAPI information (JSON data):\n"
             + json.dumps(specification_data, ensure_ascii=True)
         )
@@ -264,6 +250,32 @@ class PlannerService:
             )
 
         response = self._model.invoke(self._build_prompt(spec))
-        draft = PlannerDraft.model_validate(response)
+
+        # Support already-parsed Pydantic responses from injected models.
+        if isinstance(response, PlannerDraft):
+            draft = response
+        else:
+            # Gemini returns an AIMessage; test doubles may return a dict.
+            response_data = (
+                response.content if hasattr(response, "content") else response
+            )
+
+            # Handle text blocks if the model returns multipart content.
+            if isinstance(response_data, list):
+                response_data = "".join(
+                    block.get("text", "")
+                    for block in response_data
+                    if isinstance(block, dict)
+                )
+
+            if isinstance(response_data, str):
+                try:
+                    response_data = json.loads(response_data)
+                except json.JSONDecodeError as exc:
+                    raise PlannerValidationError(
+                        "The Planner returned invalid JSON."
+                    ) from exc
+
+            draft = PlannerDraft.model_validate(response_data)
 
         return validate_planner_draft(draft, spec)
