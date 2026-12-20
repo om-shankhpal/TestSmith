@@ -14,6 +14,7 @@ from app.schemas.openapi import ParsedOpenAPISpec
 from app.security.target_validator import ValidatedTarget
 from app.services.http_executor import (
     HttpExecutionError,
+    HttpExecutionService,
     HttpExecutionTimeoutError,
     InvalidOperationPathError,
     ResponseTooLargeError,
