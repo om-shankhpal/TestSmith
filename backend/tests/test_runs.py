@@ -399,3 +399,115 @@ def test_persistence_rejects_inconsistent_report_counters():
             uuid4(),
             state,
         )
+
+
+
+def test_database_rejects_second_active_run(database):
+    first_run_id = persistence_module.create_pending_run(
+        "https://api.example.com"
+    )
+
+    with pytest.raises(
+        persistence_module.ActiveRunExistsError,
+        match="already active",
+    ):
+        persistence_module.create_pending_run(
+            "https://another-api.example.com"
+        )
+
+    with Session(database) as session:
+        first_run = session.get(TestRunModel, first_run_id)
+
+        assert first_run is not None
+        assert first_run.status == TestRunStatusEnum.RUNNING
+
+        active_runs = (
+            session.query(TestRunModel)
+            .filter(
+                TestRunModel.status.in_([
+                    TestRunStatusEnum.PENDING,
+                    TestRunStatusEnum.RUNNING,
+                ])
+            )
+            .count()
+        )
+
+        assert active_runs == 1
+
+
+@pytest.mark.parametrize(
+    "finished_status",
+    [
+        TestRunStatusEnum.COMPLETED,
+        TestRunStatusEnum.FAILED,
+    ],
+)
+def test_new_run_allowed_after_previous_run_finishes(
+    database,
+    finished_status,
+):
+    first_run_id = persistence_module.create_pending_run(
+        "https://api.example.com"
+    )
+
+    with Session(database) as session:
+        first_run = session.get(TestRunModel, first_run_id)
+        first_run.status = finished_status
+        session.commit()
+
+    second_run_id = persistence_module.create_pending_run(
+        "https://another-api.example.com"
+    )
+
+    assert second_run_id != first_run_id
+
+    with Session(database) as session:
+        second_run = session.get(TestRunModel, second_run_id)
+
+        assert second_run is not None
+        assert second_run.status == TestRunStatusEnum.RUNNING
+
+
+def test_create_run_returns_409_when_another_run_is_active(
+    database,
+    monkeypatch,
+):
+    second_request_response = None
+
+    async def fake_workflow(raw_openapi_json, target_url):
+        nonlocal second_request_response
+
+        second_request_response = await send_request(
+            "POST",
+            "/api/runs",
+            json={
+                "raw_openapi_json": '{"openapi":"3.0.0"}',
+                "target_url": "https://another-api.example.com",
+            },
+        )
+
+        return make_workflow_state()
+
+    monkeypatch.setattr(
+        runs_module,
+        "run_test_workflow",
+        fake_workflow,
+    )
+
+    first_response = asyncio.run(
+        send_request(
+            "POST",
+            "/api/runs",
+            json={
+                "raw_openapi_json": '{"openapi":"3.0.0"}',
+                "target_url": "https://api.example.com",
+            },
+        )
+    )
+
+    assert first_response.status_code == 200
+    assert first_response.json()["status"] == "COMPLETED"
+
+    assert second_request_response is not None
+    assert second_request_response.status_code == 409
+    assert "already active" in second_request_response.json()["detail"]

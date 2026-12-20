@@ -1,3 +1,4 @@
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     Uuid,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -42,6 +44,17 @@ class TestRun(Base):
         Index(
             "ix_test_runs_created_at",
             "created_at",
+        ),
+        Index(
+            "uq_test_runs_single_active",
+            text("(1)"),
+            unique=True,
+            postgresql_where=text(
+                "status IN ('PENDING', 'RUNNING')"
+            ),
+            sqlite_where=text(
+                "status IN ('PENDING', 'RUNNING')"
+            ),
         ),
     )
 

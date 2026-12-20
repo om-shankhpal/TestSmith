@@ -16,12 +16,12 @@ from app.schemas.runs import (
     RunReportResponse,
 )
 from app.services.run_persistence import (
+    ActiveRunExistsError,
     create_pending_run,
     mark_run_failed,
     persist_completed_run,
 )
 from app.workflows.graph import run_test_workflow
-
 
 router = APIRouter(prefix="/runs", tags=["Test Runs"])
 logger = logging.getLogger(__name__)
@@ -57,7 +57,15 @@ async def create_run(
 
     try:
         run_id = create_pending_run(request.target_url)
+
+    except ActiveRunExistsError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Another test run is already active. Please try again after it finishes.",
+        ) from exc
+
     except Exception as exc:
+        logger.exception("Could not create a test run.")
         raise HTTPException(
             status_code=503,
             detail="Could not create a test run in the database.",
@@ -134,9 +142,7 @@ def get_run(run_id: UUID) -> RunDetailResponse:
             select(TestRun)
             .where(TestRun.id == run_id)
             .options(
-                selectinload(TestRun.test_cases).selectinload(
-                    TestCase.results
-                ),
+                selectinload(TestRun.test_cases).selectinload(TestCase.results),
                 selectinload(TestRun.agent_activities),
             )
         )

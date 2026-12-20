@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_engine
@@ -28,6 +29,8 @@ AGENT_NAMES = [
     "Reporter",
 ]
 
+class ActiveRunExistsError(Exception):
+    """Raised when another test run is already active."""
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -38,7 +41,7 @@ def _status_value(value) -> str:
 
 
 def create_pending_run(target_url: str) -> UUID:
-    """Create a durable run record before starting the workflow."""
+    """Create a run only when no other run is active."""
 
     with Session(get_engine()) as session:
         run = TestRun(
@@ -48,7 +51,28 @@ def create_pending_run(target_url: str) -> UUID:
         )
 
         session.add(run)
-        session.commit()
+
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+
+            constraint_name = getattr(
+                getattr(exc.orig, "diag", None),
+                "constraint_name",
+                None,
+            )
+
+            if (
+                constraint_name == "uq_test_runs_single_active"
+                or "uq_test_runs_single_active" in str(exc.orig)
+            ):
+                raise ActiveRunExistsError(
+                    "Another test run is already active."
+                ) from exc
+
+            raise
+
         session.refresh(run)
 
         run_id = run.id
