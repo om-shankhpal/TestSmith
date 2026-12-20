@@ -31,6 +31,15 @@ def _enum_value(value) -> str:
     return value.value if hasattr(value, "value") else str(value)
 
 
+def _safe_public_error(error: str | None) -> str | None:
+    """Never expose persisted internal exception details."""
+
+    if error:
+        return "The testing workflow failed. " "Check server logs for details."
+
+    return None
+
+
 def _history_item(run: TestRun) -> RunHistoryItem:
     report = run.report or {}
 
@@ -80,10 +89,13 @@ async def create_run(
         persist_completed_run(run_id, state)
 
     except Exception as exc:
-        error_message = str(exc) or "The testing workflow failed."
+        logger.exception(
+            "Test workflow failed for run %s.",
+            run_id,
+        )
 
         try:
-            mark_run_failed(run_id, error_message)
+            mark_run_failed(run_id)
         except Exception:
             logger.exception(
                 "Could not mark test run %s as failed.",
@@ -109,7 +121,7 @@ async def create_run(
             status=_enum_value(run.status),
             created_at=run.created_at,
             completed_at=run.completed_at,
-            error=run.error,
+            error=_safe_public_error(run.error),
         )
 
 
@@ -163,7 +175,7 @@ def get_run(run_id: UUID) -> RunDetailResponse:
             total_tests=run.total_tests,
             passed_tests=run.passed_tests,
             failed_tests=run.failed_tests,
-            error=run.error,
+            error=_safe_public_error(run.error),
             created_at=run.created_at,
             completed_at=run.completed_at,
             test_cases=[
@@ -187,7 +199,11 @@ def get_run(run_id: UUID) -> RunDetailResponse:
                             "response_json": result.response_json,
                             "response_headers": result.response_headers,
                             "assertion_results": result.assertion_results,
-                            "error_message": result.error_message,
+                            "error_message": (
+                                "The API request could not be completed."
+                                if result.error_message
+                                else None
+                            ),
                             "executed_at": result.executed_at,
                         }
                         for result in case.results

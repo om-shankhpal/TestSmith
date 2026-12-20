@@ -14,13 +14,14 @@ from app.schemas.openapi import ParsedOpenAPISpec
 from app.security.target_validator import ValidatedTarget
 from app.services.http_executor import (
     HttpExecutionError,
-    HttpExecutionService,
+    HttpExecutionTimeoutError,
+    InvalidOperationPathError,
+    ResponseTooLargeError,
+    ServerTargetMismatchError,
+    UnsupportedMethodError,
 )
 
-
-JSON_PATH_PATTERN = re.compile(
-    r"^\$(?:\.[A-Za-z_][A-Za-z0-9_]*)+$"
-)
+JSON_PATH_PATTERN = re.compile(r"^\$(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
 
 MAX_TEST_CASES = 10
 
@@ -139,10 +140,7 @@ def evaluate_assertion(
 
     if assertion.assertion_type == "type":
         expected_type = assertion.expected_type
-        passed = (
-            expected_type is not None
-            and _json_type_matches(actual, expected_type)
-        )
+        passed = expected_type is not None and _json_type_matches(actual, expected_type)
 
         return AssertionExecutionResult(
             json_path=assertion.json_path,
@@ -203,6 +201,30 @@ def _parse_json_body(body: bytes) -> dict | list | None:
     return None
 
 
+def _safe_execution_error(exc: Exception) -> str:
+    """Return a safe, user-facing execution error."""
+
+    if isinstance(exc, HttpExecutionTimeoutError):
+        return "The API request timed out."
+
+    if isinstance(exc, ResponseTooLargeError):
+        return "The API response exceeded the 1 MB limit."
+
+    if isinstance(exc, UnsupportedMethodError):
+        return "The requested HTTP method is not supported."
+
+    if isinstance(exc, InvalidOperationPathError):
+        return "The documented operation path is invalid or unsafe."
+
+    if isinstance(exc, ServerTargetMismatchError):
+        return "The target does not match the declared OpenAPI server."
+
+    if isinstance(exc, HttpExecutionError):
+        return "The API request could not be completed."
+
+    return "The generated test operation was invalid."
+
+
 class ExecutorService:
     """Execute generated tests using the secure deterministic HTTP engine."""
 
@@ -237,7 +259,7 @@ class ExecutorService:
                 category=test_case.category,
                 status="ERROR",
                 expected_status=test_case.expected_status,
-                error_message=str(exc),
+                error_message=_safe_execution_error(exc),
             )
 
         response_body = response.body.decode(
@@ -274,18 +296,10 @@ class ExecutorService:
                     for assertion in test_case.assertions
                 ]
 
-        status_matches = (
-            response.status_code == test_case.expected_status
-        )
-        assertions_passed = all(
-            result.passed for result in assertion_results
-        )
+        status_matches = response.status_code == test_case.expected_status
+        assertions_passed = all(result.passed for result in assertion_results)
 
-        final_status = (
-            "PASSED"
-            if status_matches and assertions_passed
-            else "FAILED"
-        )
+        final_status = "PASSED" if status_matches and assertions_passed else "FAILED"
 
         return ExecutedTestCaseResult(
             endpoint=test_case.endpoint,
@@ -311,9 +325,7 @@ class ExecutorService:
         """Execute a suite sequentially, respecting the ten-test MVP limit."""
 
         if not suite.test_cases:
-            raise ExecutorValidationError(
-                "The generated test suite cannot be empty."
-            )
+            raise ExecutorValidationError("The generated test suite cannot be empty.")
 
         if len(suite.test_cases) > MAX_TEST_CASES:
             raise ExecutorValidationError(
@@ -332,18 +344,9 @@ class ExecutorService:
             )
             results.append(result)
 
-        passed = sum(
-            result.status == "PASSED"
-            for result in results
-        )
-        failed = sum(
-            result.status == "FAILED"
-            for result in results
-        )
-        errors = sum(
-            result.status == "ERROR"
-            for result in results
-        )
+        passed = sum(result.status == "PASSED" for result in results)
+        failed = sum(result.status == "FAILED" for result in results)
+        errors = sum(result.status == "ERROR" for result in results)
 
         return ExecutedTestSuite(
             api_name=suite.api_name,

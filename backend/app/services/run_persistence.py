@@ -20,7 +20,6 @@ from app.models.enums import (
 )
 from app.schemas.agents import QAReport
 
-
 AGENT_NAMES = [
     "Planner",
     "Generator",
@@ -29,8 +28,12 @@ AGENT_NAMES = [
     "Reporter",
 ]
 
+SAFE_RUN_FAILURE_MESSAGE = "The testing workflow failed. Check server logs for details."
+
+
 class ActiveRunExistsError(Exception):
     """Raised when another test run is already active."""
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -82,8 +85,8 @@ def create_pending_run(target_url: str) -> UUID:
         return run_id
 
 
-def mark_run_failed(run_id: UUID, error: str) -> None:
-    """Mark a running workflow as failed without overwriting completion."""
+def mark_run_failed(run_id: UUID) -> None:
+    """Mark a failed workflow without persisting internal exception details."""
 
     with Session(get_engine()) as session:
         run = session.get(TestRun, run_id)
@@ -92,7 +95,7 @@ def mark_run_failed(run_id: UUID, error: str) -> None:
             return
 
         run.status = TestRunStatus.FAILED
-        run.error = error[:5000]
+        run.error = SAFE_RUN_FAILURE_MESSAGE
         run.completed_at = _now()
 
         session.commit()
@@ -106,18 +109,13 @@ def _validate_workflow_state(
     """Reject inconsistent workflow output before writing anything."""
 
     if len(suite.test_cases) != len(execution.results):
-        raise ValueError(
-            "The final test cases and execution results do not match."
-        )
+        raise ValueError("The final test cases and execution results do not match.")
 
     if execution.total_tests != len(execution.results):
-        raise ValueError(
-            "The execution total does not match its result count."
-        )
+        raise ValueError("The execution total does not match its result count.")
 
     actual_counts = Counter(
-        _status_value(result.status)
-        for result in execution.results
+        _status_value(result.status) for result in execution.results
     )
 
     expected_counts = {
@@ -133,9 +131,7 @@ def _validate_workflow_state(
             )
 
     if sum(expected_counts.values()) != execution.total_tests:
-        raise ValueError(
-            "The execution status counters do not add up to its total."
-        )
+        raise ValueError("The execution status counters do not add up to its total.")
 
     if (
         report.total_tests != execution.total_tests
@@ -143,9 +139,7 @@ def _validate_workflow_state(
         or report.failed_tests != execution.failed_tests
         or report.error_tests != execution.error_tests
     ):
-        raise ValueError(
-            "The final report counters do not match execution results."
-        )
+        raise ValueError("The final report counters do not match execution results.")
 
     if (
         report.api_name != suite.api_name
@@ -153,9 +147,7 @@ def _validate_workflow_state(
         or execution.api_name != suite.api_name
         or execution.api_version != suite.api_version
     ):
-        raise ValueError(
-            "The API metadata does not match across workflow outputs."
-        )
+        raise ValueError("The API metadata does not match across workflow outputs.")
 
     for test_case, result in zip(
         suite.test_cases,
@@ -169,9 +161,7 @@ def _validate_workflow_state(
             or test_case.category != result.category
             or test_case.expected_status != result.expected_status
         ):
-            raise ValueError(
-                "A test case does not match its execution result."
-            )
+            raise ValueError("A test case does not match its execution result.")
 
 
 def persist_completed_run(
@@ -232,9 +222,7 @@ def persist_completed_run(
 
                 database_result = TestResult(
                     test_case_id=database_case.id,
-                    status=TestResultStatus(
-                        _status_value(result.status)
-                    ),
+                    status=TestResultStatus(_status_value(result.status)),
                     actual_status_code=result.actual_status_code,
                     response_time_ms=result.response_time_ms,
                     response_body=result.response_body,
@@ -255,9 +243,7 @@ def persist_completed_run(
                     AgentActivity(
                         test_run_id=run_id,
                         agent_name=agent_name,
-                        activity_message=(
-                            f"{agent_name} completed successfully."
-                        ),
+                        activity_message=(f"{agent_name} completed successfully."),
                         status=AgentActivityStatus.COMPLETED,
                     )
                 )

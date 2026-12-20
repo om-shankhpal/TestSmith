@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from app.schemas.openapi import ParsedOpenAPISpec
 from app.security.pinned_transport import PinnedIPTransport
 from app.security.target_validator import ValidatedTarget
 from app.services.operation_validator import resolve_documented_operation
+
+logger = logging.getLogger(__name__)
 
 MAX_RESPONSE_BYTES = 1_048_576
 DEFAULT_TIMEOUT_SECONDS = 5.0
@@ -308,4 +311,9 @@ class HttpExecutionService:
             ) from exc
 
         except httpx.RequestError as exc:
-            raise HttpExecutionError(f"HTTP request failed: {exc}") from exc
+            logger.exception(
+                "HTTP request failed during API test execution."
+            )
+            raise HttpExecutionError(
+                "The API request could not be completed."
+            ) from exc

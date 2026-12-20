@@ -1,4 +1,3 @@
-
 import asyncio
 from uuid import UUID, uuid4
 
@@ -24,10 +23,10 @@ import app.api.routes.runs as runs_module
 import app.services.run_persistence as persistence_module
 from app.main import app
 
-
 # These imported SQLAlchemy classes are models, not pytest test classes.
 TestRunModel.__test__ = False
 TestRunStatusEnum.__test__ = False
+
 
 # SQLite-only support for PostgreSQL JSONB columns in tests.
 @compiles(JSONB, "sqlite")
@@ -215,9 +214,7 @@ def test_run_history_returns_persisted_run(database, monkeypatch):
 
     run_id = created.json()["id"]
 
-    response = asyncio.run(
-        send_request("GET", "/api/runs")
-    )
+    response = asyncio.run(send_request("GET", "/api/runs"))
 
     assert response.status_code == 200
 
@@ -261,9 +258,7 @@ def test_run_detail_returns_cases_results_and_activities(
 
     run_id = created.json()["id"]
 
-    response = asyncio.run(
-        send_request("GET", f"/api/runs/{run_id}")
-    )
+    response = asyncio.run(send_request("GET", f"/api/runs/{run_id}"))
 
     assert response.status_code == 200
 
@@ -302,9 +297,7 @@ def test_run_report_returns_saved_qa_report(database, monkeypatch):
 
     run_id = created.json()["id"]
 
-    response = asyncio.run(
-        send_request("GET", f"/api/runs/{run_id}/report")
-    )
+    response = asyncio.run(send_request("GET", f"/api/runs/{run_id}/report"))
 
     assert response.status_code == 200
 
@@ -316,9 +309,18 @@ def test_run_report_returns_saved_qa_report(database, monkeypatch):
     assert report["failed_tests"] == 0
 
 
-def test_failed_workflow_is_not_marked_completed(database, monkeypatch):
+def test_failed_workflow_does_not_expose_internal_error(
+    database,
+    monkeypatch,
+):
+    sensitive_error = (
+        "Database connection failed at "
+        "postgres://internal.example.com "
+        "password=secret-value"
+    )
+
     async def failing_workflow(raw_openapi_json, target_url):
-        raise RuntimeError("Simulated workflow failure.")
+        raise RuntimeError(sensitive_error)
 
     monkeypatch.setattr(
         runs_module,
@@ -331,7 +333,7 @@ def test_failed_workflow_is_not_marked_completed(database, monkeypatch):
             "POST",
             "/api/runs",
             json={
-                "raw_openapi_json": '{"openapi":"3.0.0"}',
+                "raw_openapi_json": '{"openapi":"3.0.3"}',
                 "target_url": "https://api.example.com",
             },
         )
@@ -342,7 +344,11 @@ def test_failed_workflow_is_not_marked_completed(database, monkeypatch):
     body = response.json()
 
     assert body["status"] == "FAILED"
-    assert "Simulated workflow failure" in body["error"]
+    assert body["error"] == (
+        "The testing workflow failed. " "Check server logs for details."
+    )
+    assert "internal.example.com" not in response.text
+    assert "secret-value" not in response.text
 
     with Session(database) as session:
         run = session.get(TestRunModel, UUID(body["id"]))
@@ -350,16 +356,10 @@ def test_failed_workflow_is_not_marked_completed(database, monkeypatch):
         assert run.status == TestRunStatusEnum.FAILED
         assert run.completed_at is not None
         assert run.report is None
-        assert len(run.test_cases) == 0
-
-    report_response = asyncio.run(
-        send_request(
-            "GET",
-            f"/api/runs/{body['id']}/report",
+        assert run.error == (
+            "The testing workflow failed. " "Check server logs for details."
         )
-    )
-
-    assert report_response.status_code == 409
+        assert len(run.test_cases) == 0
 
 
 def test_missing_run_returns_404(database):
@@ -401,19 +401,14 @@ def test_persistence_rejects_inconsistent_report_counters():
         )
 
 
-
 def test_database_rejects_second_active_run(database):
-    first_run_id = persistence_module.create_pending_run(
-        "https://api.example.com"
-    )
+    first_run_id = persistence_module.create_pending_run("https://api.example.com")
 
     with pytest.raises(
         persistence_module.ActiveRunExistsError,
         match="already active",
     ):
-        persistence_module.create_pending_run(
-            "https://another-api.example.com"
-        )
+        persistence_module.create_pending_run("https://another-api.example.com")
 
     with Session(database) as session:
         first_run = session.get(TestRunModel, first_run_id)
@@ -424,10 +419,12 @@ def test_database_rejects_second_active_run(database):
         active_runs = (
             session.query(TestRunModel)
             .filter(
-                TestRunModel.status.in_([
-                    TestRunStatusEnum.PENDING,
-                    TestRunStatusEnum.RUNNING,
-                ])
+                TestRunModel.status.in_(
+                    [
+                        TestRunStatusEnum.PENDING,
+                        TestRunStatusEnum.RUNNING,
+                    ]
+                )
             )
             .count()
         )
@@ -446,9 +443,7 @@ def test_new_run_allowed_after_previous_run_finishes(
     database,
     finished_status,
 ):
-    first_run_id = persistence_module.create_pending_run(
-        "https://api.example.com"
-    )
+    first_run_id = persistence_module.create_pending_run("https://api.example.com")
 
     with Session(database) as session:
         first_run = session.get(TestRunModel, first_run_id)

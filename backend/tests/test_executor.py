@@ -211,13 +211,15 @@ def test_successful_execution_returns_passed():
 
     result = asyncio.run(
         service.execute_test_case(
-            test_case=make_case([
-                GeneratorAssertion(
-                    json_path="$.status",
-                    assertion_type="equals",
-                    expected_value="ok",
-                )
-            ]),
+            test_case=make_case(
+                [
+                    GeneratorAssertion(
+                        json_path="$.status",
+                        assertion_type="equals",
+                        expected_value="ok",
+                    )
+                ]
+            ),
             target=make_target(),
             spec=make_spec(),
         )
@@ -230,9 +232,7 @@ def test_successful_execution_returns_passed():
 
 
 def test_status_mismatch_returns_failed():
-    fake = FakeHttpExecutor(
-        responses=[make_response(status_code=500)]
-    )
+    fake = FakeHttpExecutor(responses=[make_response(status_code=500)])
     service = ExecutorService(http_executor=fake)
 
     result = asyncio.run(
@@ -253,13 +253,15 @@ def test_assertion_failure_returns_failed():
 
     result = asyncio.run(
         service.execute_test_case(
-            make_case([
-                GeneratorAssertion(
-                    json_path="$.status",
-                    assertion_type="equals",
-                    expected_value="failed",
-                )
-            ]),
+            make_case(
+                [
+                    GeneratorAssertion(
+                        json_path="$.status",
+                        assertion_type="equals",
+                        expected_value="failed",
+                    )
+                ]
+            ),
             make_target(),
             make_spec(),
         )
@@ -270,19 +272,19 @@ def test_assertion_failure_returns_failed():
 
 
 def test_invalid_json_with_assertions_returns_failed():
-    fake = FakeHttpExecutor(
-        responses=[make_response(body=b"not-json")]
-    )
+    fake = FakeHttpExecutor(responses=[make_response(body=b"not-json")])
     service = ExecutorService(http_executor=fake)
 
     result = asyncio.run(
         service.execute_test_case(
-            make_case([
-                GeneratorAssertion(
-                    json_path="$.status",
-                    assertion_type="exists",
-                )
-            ]),
+            make_case(
+                [
+                    GeneratorAssertion(
+                        json_path="$.status",
+                        assertion_type="exists",
+                    )
+                ]
+            ),
             make_target(),
             make_spec(),
         )
@@ -293,9 +295,11 @@ def test_invalid_json_with_assertions_returns_failed():
     assert result.assertion_results[0].passed is False
 
 
-def test_http_execution_error_returns_error():
+def test_http_execution_error_returns_safe_error():
     fake = FakeHttpExecutor(
-        error=HttpExecutionError("Connection failed")
+        error=HttpExecutionError(
+            "Connection failed: https://internal.example.com " "token=secret-value"
+        )
     )
     service = ExecutorService(http_executor=fake)
 
@@ -308,7 +312,9 @@ def test_http_execution_error_returns_error():
     )
 
     assert result.status == "ERROR"
-    assert result.error_message == "Connection failed"
+    assert result.error_message == "The API request could not be completed."
+    assert "internal.example.com" not in result.error_message
+    assert "secret-value" not in result.error_message
     assert result.actual_status_code is None
 
 
@@ -321,10 +327,12 @@ def test_suite_aggregates_results():
     )
     service = ExecutorService(http_executor=fake)
 
-    suite = make_suite([
-        make_case(),
-        make_case(expected_status=200),
-    ])
+    suite = make_suite(
+        [
+            make_case(),
+            make_case(expected_status=200),
+        ]
+    )
 
     result = asyncio.run(
         service.execute_test_suite(
@@ -345,7 +353,11 @@ def test_suite_rejects_more_than_ten_cases():
     fake = FakeHttpExecutor()
     service = ExecutorService(http_executor=fake)
 
-    suite = GeneratedTestSuite.model_construct(api_name="Demo API", api_version="1.0.0", test_cases=[make_case() for _ in range(11)])
+    suite = GeneratedTestSuite.model_construct(
+        api_name="Demo API",
+        api_version="1.0.0",
+        test_cases=[make_case() for _ in range(11)],
+    )
 
     with pytest.raises(ExecutorValidationError):
         asyncio.run(
@@ -379,15 +391,16 @@ def test_suite_executes_cases_sequentially():
 
     asyncio.run(
         service.execute_test_suite(
-            suite=make_suite([
-                make_case(),
-                make_case(),
-                make_case(),
-            ]),
+            suite=make_suite(
+                [
+                    make_case(),
+                    make_case(),
+                    make_case(),
+                ]
+            ),
             target=make_target(),
             spec=make_spec(),
         )
     )
 
     assert fake.max_active == 1
-
