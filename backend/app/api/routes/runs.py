@@ -1,7 +1,7 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -22,8 +22,13 @@ from app.services.run_persistence import (
     persist_completed_run,
 )
 from app.workflows.graph import run_test_workflow
+from app.security.auth import require_authenticated_user
 
-router = APIRouter(prefix="/runs", tags=["Test Runs"])
+router = APIRouter(
+    prefix="/runs",
+    tags=["Test Runs"],
+    dependencies=[Depends(require_authenticated_user)],
+)
 logger = logging.getLogger(__name__)
 
 

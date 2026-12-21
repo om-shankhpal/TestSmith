@@ -13,6 +13,10 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     frontend_origin: str | None = None
 
+    owner_password: str | None = None
+    session_secret: str | None = None
+    session_cookie_secure: bool = False
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",

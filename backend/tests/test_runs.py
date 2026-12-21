@@ -22,6 +22,7 @@ from app.schemas.agents import (
 import app.api.routes.runs as runs_module
 import app.services.run_persistence as persistence_module
 from app.main import app
+from app.security.auth import require_authenticated_user
 
 # These imported SQLAlchemy classes are models, not pytest test classes.
 TestRunModel.__test__ = False
@@ -52,6 +53,11 @@ def test_engine():
 
 @pytest.fixture
 def database(test_engine, monkeypatch):
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        require_authenticated_user,
+        lambda: None,
+    )
     monkeypatch.setattr(
         persistence_module,
         "get_engine",

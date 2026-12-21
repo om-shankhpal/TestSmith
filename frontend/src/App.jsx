@@ -33,6 +33,7 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(
 async function apiRequest(path, options = {}) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
+    credentials: "same-origin",
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...options.headers,
@@ -188,7 +189,7 @@ function Sidebar({ page, onNavigate, mobileOpen, onClose }) {
   );
 }
 
-function Topbar({ page, health, onRefresh, loading, onMenu }) {
+function Topbar({ page, health, onRefresh, loading, onMenu, onLogout }) {
   return (
     <header className="flex h-[64px] shrink-0 items-center justify-between border-b border-[#252631] bg-[#101117] px-5 sm:px-7">
       <div className="flex items-center gap-3">
@@ -235,6 +236,12 @@ function Topbar({ page, health, onRefresh, loading, onMenu }) {
           className="rounded-md p-2 text-slate-400 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
         >
           <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+        </button>
+        <button
+          onClick={onLogout}
+          className="rounded-md border border-[#343541] px-3 py-2 text-xs font-medium text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/[0.06] hover:text-rose-300"
+        >
+          Logout
         </button>
         <div className="flex h-8 w-8 items-center justify-center rounded-full border border-white/10 bg-[#252735] text-[10px] font-semibold text-slate-200">
           TS
@@ -1230,7 +1237,111 @@ function SimplePage({ page, onBack }) {
   );
 }
 
+function LoginPage({ password, setPassword, error, busy, onSubmit }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#0c0d12] px-5 text-slate-200">
+      <div className="w-full max-w-md rounded-2xl border border-[#292a36] bg-[#14151d] p-8 shadow-2xl">
+        <div className="mb-8 flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
+            <FlaskConical size={23} />
+          </div>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-white">
+              TestSmith
+            </h1>
+            <p className="text-xs text-slate-500">
+              API Testing & Quality Assurance
+            </p>
+          </div>
+        </div>
+
+        <h2 className="text-2xl font-semibold text-white">Welcome back</h2>
+        <p className="mt-2 text-sm text-slate-400">
+          Sign in to access your testing workspace.
+        </p>
+
+        <form onSubmit={onSubmit} className="mt-8 space-y-5">
+          <div>
+            <label
+              htmlFor="owner-password"
+              className="mb-2 block text-xs font-medium text-slate-300"
+            >
+              Owner password
+            </label>
+            <input
+              id="owner-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Enter your password"
+              required
+              disabled={busy}
+              className="w-full rounded-lg border border-[#343541] bg-[#0c0d12] px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-violet-500"
+            />
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 rounded-lg border border-rose-500/20 bg-rose-500/[0.06] p-3 text-xs text-rose-300">
+              <AlertCircle size={15} />
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={busy || !password}
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busy ? (
+              <>
+                <LoaderCircle size={16} className="animate-spin" />
+                Signing in...
+              </>
+            ) : (
+              <>
+                Sign in
+                <ArrowRight size={16} />
+              </>
+            )}
+          </button>
+        </form>
+
+        <p className="mt-8 text-center text-[11px] text-slate-600">
+          Private workspace · Authorized owner access only
+        </p>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+
+    async function checkSession() {
+      try {
+        await apiRequest("/api/auth/me");
+        if (!cancelled) setAuthenticated(true);
+      } catch {
+        if (!cancelled) setAuthenticated(false);
+      } finally {
+        if (!cancelled) setAuthChecking(false);
+      }
+    }
+
+    checkSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [page, setPage] = useState("Dashboard");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [health, setHealth] = useState("checking");
@@ -1288,6 +1399,43 @@ export default function App() {
     };
   }, [loadDashboard]);
 
+  async function handleLogin(event) {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError("");
+
+    try {
+      await apiRequest("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ password: authPassword }),
+      });
+
+      setAuthPassword("");
+      setAuthenticated(true);
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await apiRequest("/api/auth/logout", {
+        method: "POST",
+      });
+    } finally {
+      setAuthenticated(false);
+      setAuthPassword("");
+      setPage("Dashboard");
+      setRuns([]);
+      setDetails([]);
+      setSelectedRun(null);
+      setSelectedReport(null);
+      setSelectedRunId(null);
+    }
+  }
+
   const openRun = useCallback(async (id) => {
     setPage("Run details");
     setSelectedRunId(id);
@@ -1332,6 +1480,27 @@ export default function App() {
     setLoadError("");
   }
 
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#0c0d12] text-slate-400">
+        <LoaderCircle size={24} className="animate-spin" />
+        <span className="ml-3 text-sm">Checking your session...</span>
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <LoginPage
+        password={authPassword}
+        setPassword={setAuthPassword}
+        error={authError}
+        busy={authBusy}
+        onSubmit={handleLogin}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen bg-[#0c0d12] text-slate-200">
       <Sidebar
@@ -1347,6 +1516,7 @@ export default function App() {
           onRefresh={loadDashboard}
           loading={loading}
           onMenu={() => setMobileOpen(true)}
+          onLogout={handleLogout}
         />
 
         <main className="min-w-0 flex-1">
